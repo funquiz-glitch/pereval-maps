@@ -1,0 +1,41 @@
+name: Карта Карпат
+
+on:
+  workflow_dispatch:
+    inputs:
+      maxzoom:
+        description: Найбільший масштаб
+        default: '14'
+
+permissions:
+  contents: write
+
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: pmtiles CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R protomaps/go-pmtiles --pattern '*Linux_x86_64.tar.gz' -O pm.tgz
+          tar xzf pm.tgz pmtiles && ./pmtiles version
+      - name: Вирізати Українські Карпати з денної збірки Protomaps (OSM, ODbL)
+        run: |
+          KEY=$(curl -fsS https://build-metadata.protomaps.dev/builds.json | jq -r 'map(.key) | sort | last')
+          echo "Збірка: $KEY"
+          echo "$KEY" > source.txt
+          ./pmtiles extract "https://build.protomaps.com/$KEY" carpathians.pmtiles \
+            --bbox=22.30,47.80,25.30,49.25 --maxzoom=${{ inputs.maxzoom }}
+          ls -l carpathians.pmtiles
+          ./pmtiles show carpathians.pmtiles | head -40
+      - name: Реліз карти
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="carpathians-${{ github.run_number }}"
+          gh release create "$TAG" carpathians.pmtiles  \
+            --title "Карта Карпат ${{ github.run_number }}" \
+            --notes "Джерело: Protomaps $(cat source.txt). Дані © OpenStreetMap contributors, ODbL."
