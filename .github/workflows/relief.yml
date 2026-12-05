@@ -1,0 +1,63 @@
+name: Рельєф Карпат
+
+# Ізолінії (горизонталі) для шару «Рельєф» у застосунку.
+# Джерело висот: Copernicus DEM GLO-30 (AWS Open Data), ліцензія дозволяє
+# поширення похідних продуктів з атрибуцією.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/relief.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  relief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: GDAL і pmtiles CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gdal-bin
+          gdal_contour --version
+          gh release download -R protomaps/go-pmtiles --pattern '*Linux_x86_64.tar.gz' -O pm.tgz
+          tar xzf pm.tgz pmtiles && ./pmtiles version
+      - name: Висоти Copernicus DEM 30 м для Карпат
+        run: |
+          for la in 47 48 49; do for lo in 022 023 024 025; do
+            n=Copernicus_DSM_COG_10_N${la}_00_E${lo}_00_DEM
+            echo "/vsicurl/https://copernicus-dem-30m.s3.amazonaws.com/$n/$n.tif"
+          done; done > list.txt
+          gdalbuildvrt -q -input_file_list list.txt dem.vrt
+          # Усереднення до ~40–55 м прибирає «шум» лісу з моделі поверхні.
+          gdalwarp -q -te 22.30 47.80 25.30 49.25 -r average -tr 0.0005 0.0005 -co COMPRESS=DEFLATE dem.vrt dem.tif
+          gdalinfo -stats dem.tif | grep -E 'Size is|Minimum'
+      - name: Горизонталі через 20 м (кожна 100 м — потовщена)
+        run: |
+          gdal_contour -q -a ele -i 20 dem.tif c.gpkg
+          ogr2ogr -q l.gpkg c.gpkg -nln major \
+            -sql "SELECT CAST(ele AS integer) AS ele, 1 AS major, geom FROM contour WHERE CAST(ele AS integer) % 100 = 0"
+          ogr2ogr -q -update l.gpkg c.gpkg -nln minor \
+            -sql "SELECT CAST(ele AS integer) AS ele, 0 AS major, geom FROM contour WHERE CAST(ele AS integer) % 100 <> 0"
+          ogr2ogr -q -f MVT contours.mbtiles l.gpkg -dsco FORMAT=MBTILES -dsco NAME=contours \
+            -dsco MINZOOM=9 -dsco MAXZOOM=13 -dsco SIMPLIFICATION=1.5 \
+            -dsco 'CONF={"major":{"target_name":"contour","minzoom":9,"maxzoom":13},"minor":{"target_name":"contour","minzoom":13,"maxzoom":13}}'
+          ./pmtiles convert contours.mbtiles contours.pmtiles
+          ls -l contours.pmtiles
+          ./pmtiles show contours.pmtiles | head -30
+      - name: Реліз «relief» (постійна адреса, не «latest», щоб не зламати карту)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          NOTES="Горизонталі Карпат (20 м, кожна 100 м потовщена). Збірка ${{ github.run_number }}.
+          Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+          The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30."
+          if gh release view relief >/dev/null 2>&1; then
+            gh release upload relief contours.pmtiles --clobber
+            gh release edit relief --notes "$NOTES"
+          else
+            gh release create relief contours.pmtiles --latest=false --title "Рельєф Карпат" --notes "$NOTES"
+          fi
