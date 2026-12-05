@@ -50,6 +50,7 @@ jobs:
       - name: Реліз «relief» (постійна адреса, не «latest», щоб не зламати карту)
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           NOTES="Горизонталі Карпат (20 м, кожна 100 м потовщена). Збірка ${{ github.run_number }}.
           Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
